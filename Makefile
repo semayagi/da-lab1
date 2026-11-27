@@ -1,4 +1,14 @@
 filename=report
+CXX ?= g++
+CXXFLAGS ?= -std=c++11 -O2 -Wall -Wextra -Wpedantic
+PROGRAM = dictionary
+
+.PHONY: pdf text html ps dvi clean program
+
+program: $(PROGRAM)
+
+$(PROGRAM): inc/rbt.cpp
+	$(CXX) $(CXXFLAGS) $< -o $@
 
 pdf:
 	pdflatex ${filename}.tex
@@ -21,3 +31,4 @@ dvi:
 
 clean:
 	rm -f ${filename}.{ps,pdf,log,aux,out,dvi,bbl,blg}
+	rm -f $(PROGRAM)

@@ -1,39 +1,34 @@
-#include <iostream>
-#include <string>
 #include <cstdint>
+#include <exception>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <new>
+#include <sstream>
+#include <string>
+
 namespace NDictionary {
-    
-enum Color {
-    BLACK = 0,
-    RED = 1
-};
+
+enum Color { BLACK, RED };
 
 class RBTree {
     struct Node {
         std::string key;
         std::uint64_t value;
         Color color;
-        Node *l, *r, *parent;
+        Node *l, *r;
+        Node *parent;
 
-        Node(
-            const std::string& key,
-            std::uint64_t value,
-            Node *nil,
-            Node *parent,
-            Color color = RED
-        )
-            : key(key),
-              value(value),
-              color(color),
-              l(nil),
-              r(nil),
-              parent(parent)
-        {}
+        Node(const std::string& key_, std::uint64_t value_, Node *nil,
+             Node *parent_, Color color_ = RED)
+            : key(key_), value(value_), color(color_),
+              l(nil), r(nil), parent(parent_) {}
     };
 
-    Node* root;
-    Node* nil;
+    Node *root;
+    Node *nil;
 
+    // Проверяем, что узел не является общим листом nil.
     bool NodeExists(const Node *node) const {
         return node != nil;
     }
@@ -98,6 +93,7 @@ class RBTree {
         topNode->r = node;
     }
 
+    // Оставил исходные случаи и вращения из моей первой версии.
     void BalanceTreeAfterInsertion(Node *node) {
         if (node == root) {
             node->color = BLACK; // Например, мы вставили элемент в пустое дерево. Он рут и при этом красный. Надо поправить
@@ -146,136 +142,391 @@ class RBTree {
             LeftRotate(grandparent);
     }
 
-    void BalanceTreeAfterRemoval(Node *node) {
-        if (node->color == RED) {
-            return;
+    // Переставляем child на место удаляемого узла.
+    void TransplantNode(Node *nodeToDelete, Node *child) {
+        if (nodeToDelete == root) {
+            root = child;
+        } else {
+            Node *&son = nodeToDelete == nodeToDelete->parent->l
+                ? nodeToDelete->parent->l
+                : nodeToDelete->parent->r;
+            son = child;
         }
+        child->parent = nodeToDelete->parent;
+    }
+
+    // Минимум в поддереве — самый левый узел.
+    Node *GetMin(Node *node) const {
+        while (NodeExists(node->l))
+            node = node->l;
+        return node;
+    }
+
+    // Эти функции нужны, когда у удаляемого узла один ребёнок или нет детей.
+    int GetChildrenCount(Node *node) const {
+        int count = 0;
+        if (NodeExists(node->l))
+            ++count;
+        if (NodeExists(node->r))
+            ++count;
+        return count;
+    }
+
+    // Исправляем лишний чёрный цвет после удаления чёрного узла.
+    void BalanceTreeAfterRemoval(Node *node) {
+        while (node != root && node->color == BLACK) {
+            Node *brother;
+            if (node == node->parent->l) {
+                brother = node->parent->r;
+
+                // Красный брат: поворачиваем и дальше рассматриваем чёрного брата.
+                if (brother->color == RED) {
+                    brother->color = BLACK;
+                    node->parent->color = RED;
+                    LeftRotate(node->parent);
+                    brother = node->parent->r;
+                }
+
+                // Дети брата чёрные: переносим лишний цвет на родителя.
+                if (brother->l->color == BLACK && brother->r->color == BLACK) {
+                    if (brother != nil)
+                        brother->color = RED;
+                    node = node->parent;
+                } else {
+                    // Ближний племянник красный, дальний чёрный.
+                    if (brother->r->color == BLACK) {
+                        brother->l->color = BLACK;
+                        brother->color = RED;
+                        RightRotate(brother);
+                        brother = node->parent->r;
+                    }
+
+                    // Дальний племянник красный — завершаем поворотом.
+                    brother->color = node->parent->color;
+                    node->parent->color = BLACK;
+                    brother->r->color = BLACK;
+                    LeftRotate(node->parent);
+                    node = root;
+                }
+            } else {
+                // Для правой стороны случаи те же, только зеркальные.
+                brother = node->parent->l;
+                if (brother->color == RED) {
+                    brother->color = BLACK;
+                    node->parent->color = RED;
+                    RightRotate(node->parent);
+                    brother = node->parent->l;
+                }
+
+                if (brother->r->color == BLACK && brother->l->color == BLACK) {
+                    if (brother != nil)
+                        brother->color = RED;
+                    node = node->parent;
+                } else {
+                    if (brother->l->color == BLACK) {
+                        brother->r->color = BLACK;
+                        brother->color = RED;
+                        LeftRotate(brother);
+                        brother = node->parent->l;
+                    }
+
+                    brother->color = node->parent->color;
+                    node->parent->color = BLACK;
+                    brother->l->color = BLACK;
+                    RightRotate(node->parent);
+                    node = root;
+                }
+            }
+        }
+
+        // После исправления оба sentinel и корень чёрные.
+        node->color = BLACK;
+        nil->color = BLACK;
+    }
+
+    Node *FindNode(const std::string& key) const {
+        Node *node = root;
+        while (node != nil && node->key != key) {
+            if (key < node->key)
+                node = node->l;
+            else
+                node = node->r;
+        }
+        return node;
     }
 
     void DeleteSubtree(Node *node) {
         if (node == nil)
             return;
-
         DeleteSubtree(node->l);
         DeleteSubtree(node->r);
-
         delete node;
     }
-    
-public:
-    RBTree() {
-        nil = new Node("", 0, nullptr, nullptr, BLACK);
 
+    static void WriteU64(std::ostream& out, std::uint64_t value) {
+        out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+
+    static bool ReadU64(std::istream& in, std::uint64_t& value) {
+        return static_cast<bool>(in.read(reinterpret_cast<char*>(&value), sizeof(value)));
+    }
+
+    // Ключи не зависят от регистра, поэтому в дереве храню их маленькими.
+    static std::string NormalizeKey(const std::string& key) {
+        std::string result = key;
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            if (result[i] >= 'A' && result[i] <= 'Z')
+                result[i] = static_cast<char>(result[i] - 'A' + 'a');
+        }
+        return result;
+    }
+
+    // Проверяем длину и что в ключе только английские буквы.
+    static bool ValidKey(const std::string& key) {
+        if (key.empty() || key.size() > 256)
+            return false;
+        for (std::size_t i = 0; i < key.size(); ++i) {
+            char c = key[i];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')))
+                return false;
+        }
+        return true;
+    }
+
+    // Обходим дерево по порядку и записываем ключи по алфавиту.
+    void WriteNodes(std::ostream& out, Node *node) const {
+        if (node == nil)
+            return;
+        WriteNodes(out, node->l);
+        std::uint16_t length = static_cast<std::uint16_t>(node->key.size());
+        out.write(reinterpret_cast<const char*>(&length), sizeof(length));
+        out.write(node->key.data(), length);
+        WriteU64(out, node->value);
+        WriteNodes(out, node->r);
+    }
+
+    // Число записей записывается в начале файла.
+    std::uint64_t CountNodes(Node *node) const {
+        if (node == nil)
+            return 0;
+        return 1 + CountNodes(node->l) + CountNodes(node->r);
+    }
+
+public:
+    // main проверяет ключ до вызова операции дерева.
+    static bool IsValidKey(const std::string& key) {
+        return ValidKey(key);
+    }
+
+    // Все пустые дети указывают на один чёрный узел nil.
+    RBTree() : root(nullptr), nil(nullptr) {
+        nil = new Node("", 0, nullptr, nullptr, BLACK);
         nil->l = nil;
         nil->r = nil;
         nil->parent = nil;
-        
         root = nil;
     }
 
     RBTree(const RBTree&) = delete;
     RBTree& operator=(const RBTree&) = delete;
 
+    // Сначала удаляем обычные узлы, потом сам nil.
     ~RBTree() {
         DeleteSubtree(root);
         delete nil;
-    }    
+    }
 
-    bool Insert(std::string key, std::uint64_t value) {
-        Node *node = root;
+    // Добавляем ключ в обычное место, затем восстанавливаем свойства дерева.
+    bool Insert(const std::string& inputKey, std::uint64_t value) {
+        std::string key = NormalizeKey(inputKey);
         Node *parent = nil;
-        while(NodeExists(node)) {
+        Node *node = root;
+        while (node != nil) {
             parent = node;
-            if (key < node->key) {
+            if (key < node->key)
                 node = node->l;
-            }
-            else if(key > node->key) {
+            else if (key > node->key)
                 node = node->r;
-            }
-            else {  // ==
-                std::cout << "Exist" << '\n';
+            else
                 return false;
-            }
         }
-        node = new Node(key, value, nil, parent);
+        // Новый узел красный; цвет поправит BalanceTreeAfterInsertion.
+        Node *added = new Node(key, value, nil, parent);
         if (parent == nil)
-            root = node;
+            root = added;
         else if (key < parent->key)
-            parent->l = node;
+            parent->l = added;
         else
-            parent->r = node;
-        BalanceTreeAfterInsertion(node);
+            parent->r = added;
+        BalanceTreeAfterInsertion(added);
         return true;
     }
 
     bool Remove(std::string key) {
+        key = NormalizeKey(key);
+        // Сначала ищем узел, как в обычном дереве поиска.
         Node *node = root;
-        while(NodeExists(node)) {
-            if (key < node->key) {
+        while (NodeExists(node)) {
+            if (key < node->key)
                 node = node->l;
-            }
-            else if(key > node->key) {
+            else if (key > node->key)
                 node = node->r;
-            }
-            else {  // ==
-                Node *& son = node == node->parent->l ? node->parent->l : node->parent->r;
-                // 0 детей
-                if (node->l == nil && node->r == nil) {
-                    if (node == root) {
-                        root = nil;
-                        return true;
-                    }
-                    else
-                        son = nil;
-                }
-                // 1 ребёнок (левый)
-                else if (!NodeExists(node->r)) {
-                    son = node->l;
-                    node->l->parent = node->parent;
-                }
-                // 1 ребёнок (правый)
-                else if(!NodeExists(node->l)) {
-                    son = node->r;
-                    node->r->parent = node->parent;
-                }
-                // 2 ребёнка
-                else {
-                    // Ищем leftmost в правом subtree
-                    Node *leftmost = node->r;
-                    while(NodeExists(leftmost->l)) {
-                        leftmost = leftmost->l;
-                    }
-
-                    // Сохраняем данные этой вершины в нашу ноду
-                    node->key = leftmost->key;
-                    node->value = leftmost->value;
-
-                    // Удаляем эту вершнину
-                    Node *& son_leftmost = leftmost == leftmost->parent->l ? leftmost->parent->l : leftmost->parent->r; // Leftmost может быть правым ребёнком, если мы сразу остановили поиск, лишь только отойдя вправо от node (у node->r нет левого ребёнка)
-                    // 0 детей
-                    if (leftmost->r == nil)
-                        son_leftmost = nil;
-                    // 1 ребёнок (правый)
-                    else if(leftmost->l == nil) {
-                        son_leftmost = leftmost->r;
-                        leftmost->r->parent = leftmost->parent;
-                    }
-                    // 2-их детей у вершины не может быть, т.к. левого нет. Иначе мы бы взяли его как leftmost.
-                }
-                
-                BalanceTreeAfterRemoval(node);
-                return true;
-            }
+            else
+                break;
         }
-   
-        std::cout << "NoSuchWord" << '\n';
-        return false;
+
+        if (!NodeExists(node))
+            return false;
+
+        // Удаляем сам узел или его преемника, если детей два.
+        Node *nodeToDelete = node;
+        Color removedNodeColor = nodeToDelete->color;
+        Node *child;
+        
+        if (GetChildrenCount(nodeToDelete) < 2) {
+            child = NodeExists(nodeToDelete->l) ? nodeToDelete->l : nodeToDelete->r;
+            TransplantNode(nodeToDelete, child);
+        } else {
+            Node *minNode = GetMin(nodeToDelete->r);
+            nodeToDelete->key = minNode->key;
+            nodeToDelete->value = minNode->value;
+
+            // У minNode нет левого ребёнка, поэтому удаляем его.
+            nodeToDelete = minNode;
+            removedNodeColor = nodeToDelete->color;
+            child = NodeExists(nodeToDelete->l) ? nodeToDelete->l : nodeToDelete->r;
+            TransplantNode(nodeToDelete, child);
+        }
+
+        delete nodeToDelete;
+        if (removedNodeColor == BLACK)
+            BalanceTreeAfterRemoval(child);
+
+        if (root != nil)
+            root->parent = nil;
+        nil->color = BLACK;
+        nil->parent = nil;
+        return true;
+    }
+
+    // Ищем нормализованный ключ и возвращаем число, которое с ним хранится.
+    bool Find(const std::string& inputKey, std::uint64_t& value) const {
+        Node *node = FindNode(NormalizeKey(inputKey));
+        if (node == nil)
+            return false;
+        value = node->value;
+        return true;
+    }
+
+    // Сохраняем количество элементов и пары ключ-значение.
+    bool Save(const std::string& path) const {
+        std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
+        if (!out)
+            return false;
+            
+        WriteU64(out, CountNodes(root));
+        WriteNodes(out, root);
+        out.close();
+        return true;
+    }
+
+    // Загружаем элементы из файла.
+    bool Load(const std::string& path) {
+        std::ifstream in(path.c_str(), std::ios::binary);
+        if (!in)
+            return false;
+
+        std::uint64_t count;
+        if (!ReadU64(in, count))
+            return false;
+
+        DeleteSubtree(root);
+        root = nil;
+
+        for (std::uint64_t i = 0; i < count; ++i) {
+            std::uint16_t length;
+            if (!in.read(reinterpret_cast<char*>(&length), sizeof(length)))
+                return false;
+                
+            if (length == 0 || length > 256)
+                return false;
+
+            std::string key(length, '\0');
+            if (!in.read(&key[0], length))
+                return false;
+
+            std::uint64_t value;
+            if (!ReadU64(in, value) || !ValidKey(key))
+                return false;
+
+            Insert(key, value);
+        }
+        return true;
     }
 };
 
-} // NDictionary
+static bool ParseValue(const std::string& text, std::uint64_t& value) {
+    if (text.empty())
+        return false;
+    try {
+        size_t pos;
+        value = std::stoull(text, &pos);
+        return pos == text.length();
+    } catch (...) {
+        return false;
+    }
+}
 
-int main(void) {
+} // namespace NDictionary
+
+int main() {
     NDictionary::RBTree tree;
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (line.empty())
+            continue;
+        std::istringstream input(line);
+        std::string command;
+        input >> command;
+
+        if (command == "+") {
+            std::string key, number;
+            std::uint64_t value;
+            if (!(input >> key >> number) ||
+                !NDictionary::RBTree::IsValidKey(key) ||
+                !NDictionary::ParseValue(number, value)) {
+                std::cout << "ERROR: invalid add command\n";
+            } else {
+                std::cout << (tree.Insert(key, value) ? "OK" : "Exist") << '\n';
+            }
+        } else if (command == "-") {
+            std::string key;
+            if (!(input >> key) || !NDictionary::RBTree::IsValidKey(key)) {
+                std::cout << "ERROR: invalid remove command\n";
+            } else {
+                std::cout << (tree.Remove(key) ? "OK" : "NoSuchWord") << '\n';
+            }
+        } else if (command == "!") {
+            std::string operation, path;
+            if (!(input >> operation >> path)) {
+                std::cout << "ERROR: invalid file command\n";
+            } else if (operation == "Save") {
+                std::cout << (tree.Save(path) ? "OK" : "ERROR: cannot save file") << '\n';
+            } else if (operation == "Load") {
+                std::cout << (tree.Load(path) ? "OK" : "ERROR: cannot load file") << '\n';
+            } else {
+                std::cout << "ERROR: unknown file command\n";
+            }
+        } else {
+            std::uint64_t value;
+            if (!NDictionary::RBTree::IsValidKey(command)) {
+                std::cout << "ERROR: invalid lookup command\n";
+            } else if (tree.Find(command, value)) {
+                std::cout << "OK: " << value << '\n';
+            } else {
+                std::cout << "NoSuchWord\n";
+            }
+        }
+    }
     return 0;
 }

@@ -27,9 +27,15 @@
 \documentclass[pdf, unicode, 12pt, a4paper,oneside,fleqn]{article}
 
 \usepackage{styles/log-style}
+\usepackage{verbatim}
 \begin{document}
 
 \input{src/titlepage}
+\section{Дневник выполнения работы}
+{\small
+\verbatiminput{diary.txt}
+}
+\pagebreak
 \input{src/problem}
 \input{src/src}
 \input{src/banchmark}
