@@ -147,11 +147,14 @@ class RBTree {
         if (nodeToDelete == root) {
             root = child;
         } else {
+            // Назначаем родителю его сына (правого или левого)
+            // (если root, то у него нет родителя и назначать сына никому не надо)
             Node *&son = nodeToDelete == nodeToDelete->parent->l
                 ? nodeToDelete->parent->l
                 : nodeToDelete->parent->r;
             son = child;
         }
+        // Назначаем сыну его родителя
         child->parent = nodeToDelete->parent;
     }
 
@@ -240,6 +243,8 @@ class RBTree {
         }
 
         // После исправления оба sentinel и корень чёрные.
+        // В простейшем случае: у чёрной ноды один красный ребёнок, после того, как мы поставили красного ребёнка на место родителя, 
+        // остаётся лишь перекрасить его в чёрный. Весь цикл пропускается, т.к. условие node->color == BLACK не выполняется, а перекрас в чёрный выполняется ниже
         node->color = BLACK;
         nil->color = BLACK;
     }
@@ -383,6 +388,7 @@ public:
         Color removedNodeColor = nodeToDelete->color;
         Node *child;
         
+        // Физически удаляется только нода с 0 или 1 ребёнком
         if (GetChildrenCount(nodeToDelete) < 2) {
             child = NodeExists(nodeToDelete->l) ? nodeToDelete->l : nodeToDelete->r;
             TransplantNode(nodeToDelete, child);
@@ -391,10 +397,10 @@ public:
             nodeToDelete->key = minNode->key;
             nodeToDelete->value = minNode->value;
 
-            // У minNode нет левого ребёнка, поэтому удаляем его.
+            // У minNode максимум 1 ребёнок - правый. Поэтому действуем, как в предыдущей ветке
             nodeToDelete = minNode;
             removedNodeColor = nodeToDelete->color;
-            child = NodeExists(nodeToDelete->l) ? nodeToDelete->l : nodeToDelete->r;
+            child = nodeToDelete->r;
             TransplantNode(nodeToDelete, child);
         }
 
